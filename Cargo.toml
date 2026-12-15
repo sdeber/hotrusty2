@@ -1,0 +1,37 @@
+[package]
+name = "hotrusty2"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.75"
+description = "HotStuff-2 consensus layer"
+license = "MIT"
+publish = false
+
+[dependencies]
+# Hashing used by the address scheme (SHA-256, truncated to 128 bits).
+sha2 = "0.10"
+# BLS12-381 signatures and signature aggregation.
+blst = "0.3"
+# JSON with sorted keys and exact byte layout for hashing.
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+# Base64 with exact standard and MIME encoders/decoders.
+base64 = "0.22"
+# Epoch-millisecond timestamps and JSON ISO-8601 rendering.
+time = { version = "0.3", features = ["formatting", "parsing", "macros"] }
+# Logging.
+log = "0.4"
+# HTTP fan-out to validator peers.
+reqwest = { version = "0.12", default-features = false, features = ["json", "blocking"] }
+# Async runtime for the node scheduler / timers.
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync"] }
+# Cross-thread result handles.
+futures = "0.3"
+async-trait = "0.1"
+# Randomness for nonces / key generation.
+rand = "0.8"
+# Compact hex helpers.
+hex = "0.4"
+
+[dev-dependencies]
+serde_json = { version = "1", features = ["preserve_order"] }
