@@ -7,8 +7,8 @@
 //! * map members are ordered by key (`BTreeMap`);
 //! * `null` members are written;
 //! * view numbers are rendered as decimal strings;
-//! * `time`'s `Instant` rendering uses 0, 3, 6 or 9 fractional digits depending
-//!   on the nanosecond value.
+//! * timestamps are UTC RFC 3339 / ISO-8601 strings with 0, 3, 6 or 9 fractional
+//!   digits depending on the nanosecond value (`time::OffsetDateTime`).
 //!
 //! Serialization and deserialization of the data types are implemented with
 //! `serde::{Serialize, Deserialize}`; this module supplies the custom field
@@ -18,9 +18,9 @@ use std::fmt;
 
 use serde::de::{self, Deserializer, Visitor};
 use serde::ser::Serializer;
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use time::format_description::well_known::Rfc3339;
-use time::OffsetDateTime;
+pub use time::OffsetDateTime;
 
 use crate::crypto::format_view_number;
 
@@ -102,138 +102,45 @@ where
 }
 
 /// Default value for timestamp fields: the Unix epoch.
-pub fn epoch_timestamp() -> Timestamp {
-    Timestamp::EPOCH
+pub fn epoch_timestamp() -> OffsetDateTime {
+    OffsetDateTime::UNIX_EPOCH
+}
+
+/// Serialize a UTC timestamp in RFC 3339 form.
+///
+/// Any non-UTC offset is converted to UTC first so the rendering always ends
+/// with `Z`.
+pub fn serialize_timestamp<S>(ts: &OffsetDateTime, serializer: S) -> Result<S::Ok, S::Error>
+where
+    S: Serializer,
+{
+    let utc = ts.to_offset(time::UtcOffset::UTC);
+    time::serde::rfc3339::serialize(&utc, serializer)
+}
+
+/// Parse an RFC 3339 / ISO-8601 timestamp and normalise it to UTC.
+pub fn parse_timestamp(s: &str) -> Result<OffsetDateTime, time::error::Parse> {
+    OffsetDateTime::parse(s, &Rfc3339).map(|ts| ts.to_offset(time::UtcOffset::UTC))
 }
 
 /// Deserialize a timestamp leniently: `null`, a missing value or an
 /// unparseable string fall back to the Unix epoch.
-pub fn deserialize_timestamp_lenient<'de, D>(deserializer: D) -> Result<Timestamp, D::Error>
+pub fn deserialize_timestamp_lenient<'de, D>(deserializer: D) -> Result<OffsetDateTime, D::Error>
 where
     D: Deserializer<'de>,
 {
     let raw = Option::<String>::deserialize(deserializer)?;
     Ok(raw
         .as_deref()
-        .and_then(|s| Timestamp::parse(s).ok())
-        .unwrap_or(Timestamp::EPOCH))
-}
-
-// ---------------------------------------------------------------------------
-// Timestamps (Instant)
-// ---------------------------------------------------------------------------
-
-/// An instant in time, stored as UTC seconds + nanoseconds since the Unix epoch.
-///
-/// Rendering is ISO-8601 with 0/3/6/9 fractional digits.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub struct Timestamp {
-    /// Seconds since 1970-01-01T00:00:00Z (may be negative).
-    pub seconds: i64,
-    /// Nanoseconds within the second (0..1_000_000_000).
-    pub nanos: u32,
-}
-
-impl Timestamp {
-    /// The Unix epoch.
-    pub const EPOCH: Timestamp = Timestamp {
-        seconds: 0,
-        nanos: 0,
-    };
-
-    /// The current wall-clock time.
-    pub fn now() -> Timestamp {
-        let odt = OffsetDateTime::now_utc();
-        Timestamp {
-            seconds: odt.unix_timestamp(),
-            nanos: odt.nanosecond(),
-        }
-    }
-
-    /// Build from milliseconds since the epoch.
-    pub fn from_millis(millis: i64) -> Timestamp {
-        let seconds = millis.div_euclid(1000);
-        let nanos = (millis.rem_euclid(1000) * 1_000_000) as u32;
-        Timestamp { seconds, nanos }
-    }
-
-    /// Build from nanoseconds since the epoch.
-    pub fn from_nanos(nanos: i128) -> Option<Timestamp> {
-        let seconds = nanos.div_euclid(1_000_000_000) as i64;
-        let sub = nanos.rem_euclid(1_000_000_000) as u32;
-        Some(Timestamp {
-            seconds,
-            nanos: sub,
-        })
-    }
-
-    /// Milliseconds since the epoch.
-    pub fn to_millis(&self) -> i64 {
-        self.seconds * 1000 + (self.nanos / 1_000_000) as i64
-    }
-
-    /// Render as an ISO-8601 string.
-    ///
-    /// Fractional digits: none when nanos == 0, three when nanos is a multiple
-    /// of 1_000_000, six when a multiple of 1_000, otherwise nine.
-    pub fn to_iso8601(&self) -> String {
-        let odt = match OffsetDateTime::from_unix_timestamp(self.seconds) {
-            Ok(t) => t,
-            Err(_) => return "1970-01-01T00:00:00Z".to_string(),
-        };
-        let base = format!(
-            "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}",
-            odt.year(),
-            u8::from(odt.month()),
-            odt.day(),
-            odt.hour(),
-            odt.minute(),
-            odt.second()
-        );
-        let frac = if self.nanos == 0 {
-            String::new()
-        } else if self.nanos % 1_000_000 == 0 {
-            format!(".{:03}", self.nanos / 1_000_000)
-        } else if self.nanos % 1_000 == 0 {
-            format!(".{:06}", self.nanos / 1_000)
-        } else {
-            format!(".{:09}", self.nanos)
-        };
-        format!("{}{}Z", base, frac)
-    }
-
-    /// Parse an ISO-8601 / RFC 3339 timestamp (as written by `to_iso8601`).
-    pub fn parse(s: &str) -> Result<Timestamp, time::error::Parse> {
-        let odt = OffsetDateTime::parse(s, &Rfc3339)?;
-        Ok(Timestamp {
-            seconds: odt.unix_timestamp(),
-            nanos: odt.nanosecond(),
-        })
-    }
-}
-
-impl Serialize for Timestamp {
-    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
-    where
-        S: Serializer,
-    {
-        serializer.serialize_str(&self.to_iso8601())
-    }
-}
-
-impl<'de> Deserialize<'de> for Timestamp {
-    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-    where
-        D: Deserializer<'de>,
-    {
-        let raw = String::deserialize(deserializer)?;
-        Timestamp::parse(&raw).map_err(serde::de::Error::custom)
-    }
+        .and_then(|s| parse_timestamp(s).ok())
+        .unwrap_or(OffsetDateTime::UNIX_EPOCH))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde::Serialize;
+    use time::macros::datetime;
 
     #[derive(Serialize)]
     struct OrderedFields {
@@ -266,58 +173,65 @@ mod tests {
 
     #[test]
     fn epoch_formats_like_iso8601() {
-        assert_eq!(Timestamp::EPOCH.to_iso8601(), "1970-01-01T00:00:00Z");
-        let t = Timestamp {
-            seconds: 1_704_067_200,
-            nanos: 0,
-        };
-        assert_eq!(t.to_iso8601(), "2024-01-01T00:00:00Z");
+        assert_eq!(
+            OffsetDateTime::UNIX_EPOCH.format(&Rfc3339).unwrap(),
+            "1970-01-01T00:00:00Z"
+        );
+        let t = datetime!(2024-01-01 00:00:00 UTC);
+        assert_eq!(t.format(&Rfc3339).unwrap(), "2024-01-01T00:00:00Z");
     }
 
     #[test]
     fn fractional_digits_follow_iso8601_rules() {
-        let base = Timestamp {
-            seconds: 1_704_067_200,
-            nanos: 0,
-        };
         // .123 (millis)
-        let t3 = Timestamp {
-            nanos: 123_000_000,
-            ..base
-        };
-        assert_eq!(t3.to_iso8601(), "2024-01-01T00:00:00.123Z");
+        let t3 = datetime!(2024-01-01 00:00:00.123 UTC);
+        assert_eq!(t3.format(&Rfc3339).unwrap(), "2024-01-01T00:00:00.123Z");
         // .123456 (micros)
-        let t6 = Timestamp {
-            nanos: 123_456_000,
-            ..base
-        };
-        assert_eq!(t6.to_iso8601(), "2024-01-01T00:00:00.123456Z");
+        let t6 = datetime!(2024-01-01 00:00:00.123456 UTC);
+        assert_eq!(t6.format(&Rfc3339).unwrap(), "2024-01-01T00:00:00.123456Z");
         // .123456789 (nanos)
-        let t9 = Timestamp {
-            nanos: 123_456_789,
-            ..base
-        };
-        assert_eq!(t9.to_iso8601(), "2024-01-01T00:00:00.123456789Z");
+        let t9 = datetime!(2024-01-01 00:00:00.123456789 UTC);
+        assert_eq!(
+            t9.format(&Rfc3339).unwrap(),
+            "2024-01-01T00:00:00.123456789Z"
+        );
     }
 
     #[test]
     fn round_trips_timestamp() {
-        let t = Timestamp {
-            seconds: 1_704_067_200,
-            nanos: 123_456_789,
-        };
-        assert_eq!(Timestamp::parse(&t.to_iso8601()).unwrap(), t);
+        let t = datetime!(2024-01-01 00:00:00.123456789 UTC);
+        let formatted = t.format(&Rfc3339).unwrap();
+        assert_eq!(OffsetDateTime::parse(&formatted, &Rfc3339).unwrap(), t);
     }
 
     #[test]
-    fn timestamp_serde_uses_iso8601() {
-        let t = Timestamp {
-            seconds: 1_704_067_200,
-            nanos: 123_456_789,
-        };
-        let json = serde_json::to_string(&t).unwrap();
-        assert_eq!(json, r#""2024-01-01T00:00:00.123456789Z""#);
-        let back: Timestamp = serde_json::from_str(&json).unwrap();
+    fn timestamp_codec_uses_rfc3339_utc() {
+        // `time::OffsetDateTime`'s default serde impl is a component array, so
+        // the wire format goes through the explicit codec helpers.
+        let t = datetime!(2024-01-01 00:00:00.123456789 UTC);
+        let mut json = Vec::new();
+        let mut serializer = serde_json::Serializer::new(&mut json);
+        serialize_timestamp(&t, &mut serializer).unwrap();
+        assert_eq!(
+            String::from_utf8(json).unwrap(),
+            r#""2024-01-01T00:00:00.123456789Z""#
+        );
+
+        let back: OffsetDateTime =
+            deserialize_timestamp_lenient(&mut serde_json::Deserializer::from_str(
+                r#""2024-01-01T00:00:00.123456789Z""#,
+            ))
+            .unwrap();
         assert_eq!(back, t);
+
+        // A non-UTC offset is normalised to UTC before rendering.
+        let plus_two = datetime!(2024-01-01 02:00:00 +02:00);
+        let mut json = Vec::new();
+        let mut serializer = serde_json::Serializer::new(&mut json);
+        serialize_timestamp(&plus_two, &mut serializer).unwrap();
+        assert_eq!(
+            String::from_utf8(json).unwrap(),
+            r#""2024-01-01T00:00:00Z""#
+        );
     }
 }

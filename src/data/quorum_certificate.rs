@@ -12,8 +12,8 @@ use crate::error::{BlockChainError, Result};
 use serde::{Deserialize, Serialize};
 
 use crate::json::{
-    deserialize_timestamp_lenient, deserialize_view_number, epoch_timestamp, serialize_view_number,
-    Timestamp,
+    deserialize_timestamp_lenient, deserialize_view_number, epoch_timestamp, serialize_timestamp,
+    serialize_view_number, OffsetDateTime,
 };
 
 use super::BlockHeader;
@@ -36,7 +36,7 @@ pub struct QuorumCertificate {
     /// Node id of the leader that proposed the block.
     pub leader_id: String,
     /// Time the QC was created.
-    pub creation_time: Timestamp,
+    pub creation_time: OffsetDateTime,
 }
 
 impl Default for QuorumCertificate {
@@ -48,7 +48,7 @@ impl Default for QuorumCertificate {
             aggregated_signature: None,
             parent_block_id: String::new(),
             leader_id: String::new(),
-            creation_time: Timestamp::EPOCH,
+            creation_time: OffsetDateTime::UNIX_EPOCH,
         }
     }
 }
@@ -63,7 +63,7 @@ impl QuorumCertificate {
             aggregated_signature: None,
             parent_block_id: header.parent_id.clone(),
             leader_id: header.leader_id.clone(),
-            creation_time: Timestamp::now(),
+            creation_time: OffsetDateTime::now_utc(),
         }
     }
 
@@ -85,7 +85,7 @@ impl QuorumCertificate {
             aggregated_signature: None,
             parent_block_id: header.parent_id.clone(),
             leader_id: header.leader_id.clone(),
-            creation_time: Timestamp::now(),
+            creation_time: OffsetDateTime::now_utc(),
         };
         qc.sign(public_key_of)?;
         Ok(qc)
@@ -247,9 +247,10 @@ struct QuorumCertificateWire {
     #[serde(
         rename = "creationTime",
         default = "epoch_timestamp",
+        serialize_with = "serialize_timestamp",
         deserialize_with = "deserialize_timestamp_lenient"
     )]
-    creation_time: Timestamp,
+    creation_time: OffsetDateTime,
     #[serde(rename = "leaderId", default)]
     leader_id: Option<String>,
     #[serde(rename = "parentBlockId", default)]

@@ -18,7 +18,7 @@ serde_json = { version = "1", features = ["preserve_order"] }
 # Base64 with exact standard and MIME encoders/decoders.
 base64 = "0.22"
 # Epoch-millisecond timestamps and JSON ISO-8601 rendering.
-time = { version = "0.3", features = ["formatting", "parsing", "macros"] }
+time = { version = "0.3", features = ["formatting", "parsing", "macros", "serde-well-known"] }
 # Logging.
 log = "0.4"
 # HTTP fan-out to validator peers.

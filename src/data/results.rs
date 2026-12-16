@@ -5,7 +5,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::crypto::b64_encode;
 use crate::error::{BlockChainError, Result};
-use crate::json::{deserialize_timestamp_lenient, epoch_timestamp, Timestamp};
+use crate::json::{
+    deserialize_timestamp_lenient, epoch_timestamp, serialize_timestamp, OffsetDateTime,
+};
 use crate::rpc::block_finder::ViewIndexEntry;
 
 use super::{BlockHeader, QuorumCertificate};
@@ -88,7 +90,7 @@ impl From<BlockProposalResult> for BlockProposalResultWire {
 #[serde(from = "NodeStateWire", into = "NodeStateWire")]
 pub struct NodeState {
     /// Last time the high QC changed.
-    pub last_update_time: Timestamp,
+    pub last_update_time: OffsetDateTime,
     /// The locked QC.
     pub locked_qc: Option<QuorumCertificate>,
     /// The high QC.
@@ -98,7 +100,7 @@ pub struct NodeState {
 impl Default for NodeState {
     fn default() -> Self {
         NodeState {
-            last_update_time: Timestamp::EPOCH,
+            last_update_time: OffsetDateTime::UNIX_EPOCH,
             locked_qc: None,
             high_qc: None,
         }
@@ -108,7 +110,7 @@ impl Default for NodeState {
 impl NodeState {
     /// Set the high QC and stamp the update time.
     pub fn set_high_qc(&mut self, qc: QuorumCertificate) {
-        self.last_update_time = Timestamp::now();
+        self.last_update_time = OffsetDateTime::now_utc();
         self.high_qc = Some(qc);
     }
 
@@ -218,9 +220,10 @@ struct NodeStateWire {
     #[serde(
         rename = "lastUpdateTime",
         default = "epoch_timestamp",
+        serialize_with = "serialize_timestamp",
         deserialize_with = "deserialize_timestamp_lenient"
     )]
-    last_update_time: Timestamp,
+    last_update_time: OffsetDateTime,
     #[serde(rename = "lockedQC", default)]
     locked_qc: Option<QuorumCertificate>,
 }

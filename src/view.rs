@@ -20,7 +20,7 @@ use tokio::time::{sleep, Duration};
 use crate::data::ViewTimeout;
 use crate::environment::ValidatorSet;
 use crate::error::Result;
-use crate::json::Timestamp;
+use crate::json::OffsetDateTime;
 
 /// Called when a view's timer expires.
 #[async_trait::async_trait]
@@ -133,8 +133,8 @@ impl LeaderSelectorHandle for BatchRoundRobinSelector {
 /// A live view with a timer.
 pub struct View {
     view_number: i64,
-    view_creation_time: Timestamp,
-    view_termination_time: Option<Timestamp>,
+    view_creation_time: OffsetDateTime,
+    view_termination_time: Option<OffsetDateTime>,
     timer_generation: Arc<AtomicU64>,
     timer_task: Option<JoinHandle<()>>,
     expire_handler: Arc<dyn ViewExpireHandler>,
@@ -159,7 +159,7 @@ impl View {
     ) -> Self {
         View {
             view_number,
-            view_creation_time: Timestamp::now(),
+            view_creation_time: OffsetDateTime::now_utc(),
             view_termination_time: None,
             timer_generation: Arc::new(AtomicU64::new(0)),
             timer_task: None,
@@ -174,17 +174,17 @@ impl View {
     }
 
     /// The creation time.
-    pub fn view_creation_time(&self) -> Timestamp {
+    pub fn view_creation_time(&self) -> OffsetDateTime {
         self.view_creation_time
     }
 
     /// The termination time, if the view has ended.
-    pub fn view_termination_time(&self) -> Option<Timestamp> {
+    pub fn view_termination_time(&self) -> Option<OffsetDateTime> {
         self.view_termination_time
     }
 
     /// Record the termination time.
-    pub fn set_view_termination_time(&mut self, ts: Timestamp) {
+    pub fn set_view_termination_time(&mut self, ts: OffsetDateTime) {
         self.view_termination_time = Some(ts);
     }
 

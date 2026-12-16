@@ -176,7 +176,7 @@ fn view_timeout_signature_vector() {
     high_qc.view_number = 7;
     high_qc.parent_block_id = "none".into();
     high_qc.leader_id = "dummy".into();
-    high_qc.creation_time = hotrusty2::json::Timestamp::parse("2024-01-01T00:00:00Z").unwrap();
+    high_qc.creation_time = hotrusty2::json::parse_timestamp("2024-01-01T00:00:00Z").unwrap();
 
     let key = &v["keys"][0];
     let kp = BlsKeyPair::from_seed(seed(key["seed"].as_str().unwrap()));
@@ -255,7 +255,7 @@ fn build_golden_header(v: &serde_json::Value) -> BlockHeader {
     justify_qc.view_number = 7;
     justify_qc.parent_block_id = "none".into();
     justify_qc.leader_id = "dummy".into();
-    justify_qc.creation_time = hotrusty2::json::Timestamp::parse("2024-01-01T00:00:00Z").unwrap();
+    justify_qc.creation_time = hotrusty2::json::parse_timestamp("2024-01-01T00:00:00Z").unwrap();
 
     let mut header = BlockHeader::new();
     header.payload_digest = "payload-alpha".into();
