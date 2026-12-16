@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 
 use crate::data::BlockProposalResult;
 use crate::error::{BlockChainError, Result};
-use crate::json::{JsonObject, JsonValue};
+use serde::{Deserialize, Serialize};
 
 /// Find committed blocks.
 pub trait BlockFinder {
@@ -163,7 +163,8 @@ impl BlockFinderByView {
 }
 
 /// One row of a view-index page.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "ViewIndexEntryWire", into = "ViewIndexEntryWire")]
 pub struct ViewIndexEntry {
     /// The view number, as a decimal string.
     pub view_number: String,
@@ -193,12 +194,39 @@ impl ViewIndexEntry {
     }
 
     /// The full JSON rendering.
-    pub fn to_json_value(&self) -> JsonValue {
-        let mut obj = JsonObject::new();
-        obj.set("business_block_id", self.business_block_id.clone());
-        obj.set("consensus_block_id", self.consensus_block_id.clone());
-        obj.set("view_number", self.view_number.clone());
-        JsonValue::Object(obj)
+    pub fn to_json_value(&self) -> serde_json::Value {
+        serde_json::to_value(self).expect("view index entry serializes")
+    }
+}
+
+/// Wire layout of a view-index entry: members alphabetically.
+#[derive(Serialize, Deserialize)]
+struct ViewIndexEntryWire {
+    #[serde(rename = "business_block_id", default)]
+    business_block_id: String,
+    #[serde(rename = "consensus_block_id", default)]
+    consensus_block_id: String,
+    #[serde(rename = "view_number", default)]
+    view_number: String,
+}
+
+impl From<ViewIndexEntryWire> for ViewIndexEntry {
+    fn from(wire: ViewIndexEntryWire) -> Self {
+        ViewIndexEntry {
+            view_number: wire.view_number,
+            consensus_block_id: wire.consensus_block_id,
+            business_block_id: wire.business_block_id,
+        }
+    }
+}
+
+impl From<ViewIndexEntry> for ViewIndexEntryWire {
+    fn from(entry: ViewIndexEntry) -> Self {
+        ViewIndexEntryWire {
+            business_block_id: entry.business_block_id,
+            consensus_block_id: entry.consensus_block_id,
+            view_number: entry.view_number,
+        }
     }
 }
 

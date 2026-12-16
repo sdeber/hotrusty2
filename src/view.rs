@@ -48,9 +48,9 @@ pub trait LeaderSelectorHandle: Send + Sync {
     /// The current leader id.
     fn current_leader_id(&self) -> Option<String>;
     /// The current leader's routing entry.
-    fn leader_info(&self) -> Option<crate::data::RoutingTableEntry>;
+    fn leader_info(&self) -> Option<crate::data::PeerInfo>;
     /// The routing entry of the leader for a view.
-    fn leader_for_view_number(&self, view_number: i64) -> Option<crate::data::RoutingTableEntry>;
+    fn leader_for_view_number(&self, view_number: i64) -> Option<crate::data::PeerInfo>;
 }
 
 /// A [`LeaderSelectorHandle`] backed by the batched round-robin rule.
@@ -119,12 +119,12 @@ impl LeaderSelectorHandle for BatchRoundRobinSelector {
         self.current_leader.read().ok().and_then(|g| g.clone())
     }
 
-    fn leader_info(&self) -> Option<crate::data::RoutingTableEntry> {
+    fn leader_info(&self) -> Option<crate::data::PeerInfo> {
         self.current_leader_id()
             .and_then(|id| self.validators.validator(&id))
     }
 
-    fn leader_for_view_number(&self, view_number: i64) -> Option<crate::data::RoutingTableEntry> {
+    fn leader_for_view_number(&self, view_number: i64) -> Option<crate::data::PeerInfo> {
         self.choose(view_number)
             .and_then(|id| self.validators.validator(&id))
     }

@@ -1,15 +1,18 @@
 //! Results and small state records:
 //! `BlockProposalResult`, `NodeState`, `NodeInitResult` and `ViewIndexPage`.
 
+use serde::{Deserialize, Serialize};
+
 use crate::crypto::b64_encode;
 use crate::error::{BlockChainError, Result};
-use crate::json::{JsonObject, JsonValue, Timestamp};
+use crate::json::{deserialize_timestamp_lenient, epoch_timestamp, Timestamp};
 use crate::rpc::block_finder::ViewIndexEntry;
 
 use super::{BlockHeader, QuorumCertificate};
 
 /// The result of a committed block proposal.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(from = "BlockProposalResultWire", into = "BlockProposalResultWire")]
 pub struct BlockProposalResult {
     /// The committed block header.
     pub block_header: Option<BlockHeader>,
@@ -22,63 +25,67 @@ pub struct BlockProposalResult {
 impl BlockProposalResult {
     /// The full JSON rendering.
     pub fn to_json_string(&self) -> String {
-        self.to_json_value().render()
+        serde_json::to_string(self).expect("block proposal result serializes")
     }
 
-    /// The full rendering as a [`JsonValue`].
-    pub fn to_json_value(&self) -> JsonValue {
-        let mut obj = JsonObject::typed("BlockProposalResult");
-        obj.set("blockHeader", optional_header_json(self.block_header.as_ref()));
-        obj.set("confirmQC", optional_qc_json(self.confirm_qc.as_ref()));
-        obj.set("commitQC", optional_qc_json(self.commit_qc.as_ref()));
-        JsonValue::Object(obj)
+    /// The full rendering as a [`serde_json::Value`].
+    pub fn to_json_value(&self) -> serde_json::Value {
+        serde_json::to_value(self).expect("block proposal result serializes")
     }
 
     /// Parse a committed result from the JSON written to disk.
     pub fn from_json(json: &str) -> Result<BlockProposalResult> {
-        let value: serde_json::Value =
-            serde_json::from_str(json).map_err(BlockChainError::json)?;
-        BlockProposalResult::from_value(&value)
+        serde_json::from_str(json).map_err(BlockChainError::json)
     }
 
     /// Parse a committed result from an already-decoded JSON value.
     pub fn from_value(value: &serde_json::Value) -> Result<BlockProposalResult> {
-        let block_header = match value.get("blockHeader") {
-            Some(v) if !v.is_null() => Some(BlockHeader::from_value(v)?),
-            _ => None,
-        };
-        let confirm_qc = match value.get("confirmQC") {
-            Some(v) if !v.is_null() => Some(QuorumCertificate::from_value(v)?),
-            _ => None,
-        };
-        let commit_qc = match value.get("commitQC") {
-            Some(v) if !v.is_null() => Some(QuorumCertificate::from_value(v)?),
-            _ => None,
-        };
-        Ok(BlockProposalResult {
-            block_header,
-            confirm_qc,
-            commit_qc,
-        })
+        serde_json::from_value(value.clone()).map_err(BlockChainError::json)
     }
 }
 
-fn optional_header_json(header: Option<&BlockHeader>) -> JsonValue {
-    match header {
-        Some(h) => h.to_json_value(),
-        None => JsonValue::Null,
+/// Wire layout of the result JSON: `"type"` first, then the remaining members
+/// alphabetically.
+#[derive(Serialize, Deserialize)]
+struct BlockProposalResultWire {
+    #[serde(rename = "type", default = "block_proposal_result_type")]
+    type_name: String,
+    #[serde(rename = "blockHeader", default, deserialize_with = "crate::json::null_as_default")]
+    block_header: Option<BlockHeader>,
+    #[serde(rename = "commitQC", default, deserialize_with = "crate::json::null_as_default")]
+    commit_qc: Option<QuorumCertificate>,
+    #[serde(rename = "confirmQC", default, deserialize_with = "crate::json::null_as_default")]
+    confirm_qc: Option<QuorumCertificate>,
+}
+
+fn block_proposal_result_type() -> String {
+    "BlockProposalResult".to_string()
+}
+
+impl From<BlockProposalResultWire> for BlockProposalResult {
+    fn from(wire: BlockProposalResultWire) -> Self {
+        BlockProposalResult {
+            block_header: wire.block_header,
+            confirm_qc: wire.confirm_qc,
+            commit_qc: wire.commit_qc,
+        }
     }
 }
 
-fn optional_qc_json(qc: Option<&QuorumCertificate>) -> JsonValue {
-    match qc {
-        Some(q) => q.to_json_value(),
-        None => JsonValue::Null,
+impl From<BlockProposalResult> for BlockProposalResultWire {
+    fn from(result: BlockProposalResult) -> Self {
+        BlockProposalResultWire {
+            type_name: block_proposal_result_type(),
+            block_header: result.block_header,
+            commit_qc: result.commit_qc,
+            confirm_qc: result.confirm_qc,
+        }
     }
 }
 
 /// The persisted consensus-node state.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(from = "NodeStateWire", into = "NodeStateWire")]
 pub struct NodeState {
     /// Last time the high QC changed.
     pub last_update_time: Timestamp,
@@ -141,7 +148,8 @@ impl NodeInitResult {
 }
 
 /// A page of the per-view block index.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(from = "ViewIndexPageWire", into = "ViewIndexPageWire")]
 pub struct ViewIndexPage {
     /// Number of entries on this page.
     pub total_count: i32,
@@ -154,19 +162,86 @@ pub struct ViewIndexPage {
 impl ViewIndexPage {
     /// The full JSON rendering.
     pub fn to_json_string(&self) -> String {
-        self.to_json_value().render()
+        serde_json::to_string(self).expect("view index page serializes")
     }
 
-    /// The full rendering as a [`JsonValue`].
-    pub fn to_json_value(&self) -> JsonValue {
-        let mut obj = JsonObject::typed("ViewIndexPage");
-        obj.set(
-            "entries",
-            JsonValue::Array(self.entries.iter().map(|e| e.to_json_value()).collect()),
-        );
-        obj.set("start_index", self.start_index);
-        obj.set("total_count", self.total_count as i64);
-        JsonValue::Object(obj)
+    /// The full rendering as a [`serde_json::Value`].
+    pub fn to_json_value(&self) -> serde_json::Value {
+        serde_json::to_value(self).expect("view index page serializes")
+    }
+}
+
+/// Wire layout of the view-index page JSON: `"type"` first, then the remaining
+/// members alphabetically.
+#[derive(Serialize, Deserialize)]
+struct ViewIndexPageWire {
+    #[serde(rename = "type", default = "view_index_page_type")]
+    type_name: String,
+    #[serde(rename = "entries", default)]
+    entries: Vec<ViewIndexEntry>,
+    #[serde(rename = "start_index", default)]
+    start_index: i64,
+    #[serde(rename = "total_count", default)]
+    total_count: i32,
+}
+
+fn view_index_page_type() -> String {
+    "ViewIndexPage".to_string()
+}
+
+impl From<ViewIndexPageWire> for ViewIndexPage {
+    fn from(wire: ViewIndexPageWire) -> Self {
+        ViewIndexPage {
+            total_count: wire.total_count,
+            start_index: wire.start_index,
+            entries: wire.entries,
+        }
+    }
+}
+
+impl From<ViewIndexPage> for ViewIndexPageWire {
+    fn from(page: ViewIndexPage) -> Self {
+        ViewIndexPageWire {
+            type_name: view_index_page_type(),
+            entries: page.entries,
+            start_index: page.start_index,
+            total_count: page.total_count,
+        }
+    }
+}
+
+/// Wire layout of the persisted node-state JSON (no `"type"` discriminator).
+#[derive(Serialize, Deserialize)]
+struct NodeStateWire {
+    #[serde(rename = "highQC", default)]
+    high_qc: Option<QuorumCertificate>,
+    #[serde(
+        rename = "lastUpdateTime",
+        default = "epoch_timestamp",
+        deserialize_with = "deserialize_timestamp_lenient"
+    )]
+    last_update_time: Timestamp,
+    #[serde(rename = "lockedQC", default)]
+    locked_qc: Option<QuorumCertificate>,
+}
+
+impl From<NodeStateWire> for NodeState {
+    fn from(wire: NodeStateWire) -> Self {
+        NodeState {
+            last_update_time: wire.last_update_time,
+            locked_qc: wire.locked_qc,
+            high_qc: wire.high_qc,
+        }
+    }
+}
+
+impl From<NodeState> for NodeStateWire {
+    fn from(state: NodeState) -> Self {
+        NodeStateWire {
+            high_qc: state.high_qc,
+            last_update_time: state.last_update_time,
+            locked_qc: state.locked_qc,
+        }
     }
 }
 

@@ -29,7 +29,7 @@ src/
     vote.rs              # Vote
     view_timeout.rs      # ViewTimeout
     results.rs           # BlockProposalResult, NodeState, NodeInitResult, ViewIndexPage
-    routing_entry.rs     # RoutingTableEntry
+    peer_info.rs     # PeerInfo
     validation.rs        # DataType / DataValidationErrorType
     validator.rs         # proposal/vote/QC validators + ancestor checker
   node.rs                # AbstractNode, LeaderNode, ReplicaNode, Request

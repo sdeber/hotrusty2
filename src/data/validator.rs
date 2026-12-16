@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use crate::data::validation::{DataType, DataValidationErrorType};
-use crate::data::{BlockHeader, BlockProposal, QuorumCertificate, RoutingTableEntry, Vote};
+use crate::data::{BlockHeader, BlockProposal, QuorumCertificate, PeerInfo, Vote};
 use crate::error::{BlockChainError, Result};
 
 /// Validates a block proposal.
@@ -105,14 +105,14 @@ impl BlockProposalValidator for BlockProposalValidatorImpl<'_> {
 /// routing entries (keyed by node id).
 pub struct VoteValidatorImpl<'a> {
     proposed_block_header: &'a BlockHeader,
-    validator_node_set: &'a BTreeMap<String, RoutingTableEntry>,
+    validator_node_set: &'a BTreeMap<String, PeerInfo>,
 }
 
 impl<'a> VoteValidatorImpl<'a> {
     /// Construct a vote validator for the given proposal and validator set.
     pub fn new(
         proposed_block_header: &'a BlockHeader,
-        validator_node_set: &'a BTreeMap<String, RoutingTableEntry>,
+        validator_node_set: &'a BTreeMap<String, PeerInfo>,
     ) -> Self {
         VoteValidatorImpl {
             proposed_block_header,

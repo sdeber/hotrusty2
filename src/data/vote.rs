@@ -7,13 +7,16 @@
 use crate::constants::VOTE_DOMAIN;
 use crate::crypto::{b64_encode, bls_verify, sha256_hex, BlsKeyPair};
 use crate::error::{BlockChainError, Result};
-use crate::json::{JsonObject, JsonValue};
+use serde::{Deserialize, Serialize};
+
+use crate::json::{deserialize_view_number, serialize_view_number};
 
 use super::validation::{DataType, DataValidationErrorType};
 use super::BlockProposal;
 
 /// A vote on a block proposal.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "VoteWire", into = "VoteWire")]
 pub struct Vote {
     /// Id of the voted block.
     pub block_id: String,
@@ -66,10 +69,12 @@ impl Vote {
 
     /// The view rendering of the digest inputs.
     pub fn digest_json(&self) -> String {
-        let mut obj = JsonObject::typed("Vote");
-        obj.set("blockId", self.block_id.clone());
-        obj.set("viewNumber", JsonValue::view_number(self.view_number));
-        obj.render()
+        let view = VoteViewWire {
+            type_name: "Vote",
+            block_id: &self.block_id,
+            view_number: self.view_number,
+        };
+        serde_json::to_string(&view).expect("vote view serializes")
     }
 
     /// The vote digest: `sha256(domain ‖ viewJson)`.
@@ -136,46 +141,75 @@ impl Vote {
 
     /// The full JSON rendering.
     pub fn to_json_string(&self) -> String {
-        self.to_json_value().render()
+        serde_json::to_string(self).expect("vote serializes")
     }
 
-    /// The full rendering as a [`JsonValue`].
-    pub fn to_json_value(&self) -> JsonValue {
-        let mut obj = JsonObject::typed("Vote");
-        obj.set("blockId", self.block_id.clone());
-        obj.set("signature", self.signature.clone());
-        obj.set("viewNumber", JsonValue::view_number(self.view_number));
-        obj.set("voterId", self.voter_id.clone());
-        JsonValue::Object(obj)
+    /// The full rendering as a [`serde_json::Value`].
+    pub fn to_json_value(&self) -> serde_json::Value {
+        serde_json::to_value(self).expect("vote serializes")
     }
 
     /// Rebuild a vote from its JSON representation.
     pub fn from_value(value: &serde_json::Value) -> Result<Vote> {
-        let obj = value
-            .as_object()
-            .ok_or_else(|| BlockChainError::io_msg("vote is not a JSON object"))?;
-        let view_number = match obj.get("viewNumber") {
-            Some(serde_json::Value::String(s)) => s.trim().parse::<i64>().unwrap_or(0),
-            Some(serde_json::Value::Number(n)) => n.as_i64().unwrap_or(0),
-            _ => 0,
-        };
-        Ok(Vote {
-            block_id: obj
-                .get("blockId")
-                .and_then(|v| v.as_str())
-                .unwrap_or_default()
-                .to_string(),
-            view_number,
-            voter_id: obj
-                .get("voterId")
-                .and_then(|v| v.as_str())
-                .unwrap_or_default()
-                .to_string(),
-            signature: obj
-                .get("signature")
-                .and_then(|v| v.as_str())
-                .unwrap_or_default()
-                .to_string(),
-        })
+        serde_json::from_value(value.clone()).map_err(BlockChainError::json)
+    }
+}
+
+/// The view rendering used for the vote digest: `blockId` and `viewNumber` only.
+#[derive(Serialize)]
+struct VoteViewWire<'a> {
+    #[serde(rename = "type")]
+    type_name: &'static str,
+    #[serde(rename = "blockId")]
+    block_id: &'a str,
+    #[serde(rename = "viewNumber", serialize_with = "serialize_view_number")]
+    view_number: i64,
+}
+
+/// Wire layout of the full vote JSON: `"type"` first, then the remaining
+/// members alphabetically.
+#[derive(Serialize, Deserialize)]
+struct VoteWire {
+    #[serde(rename = "type", default = "vote_type")]
+    type_name: String,
+    #[serde(rename = "blockId", default)]
+    block_id: String,
+    #[serde(rename = "signature", default)]
+    signature: String,
+    #[serde(
+        rename = "viewNumber",
+        default,
+        serialize_with = "serialize_view_number",
+        deserialize_with = "deserialize_view_number"
+    )]
+    view_number: i64,
+    #[serde(rename = "voterId", default)]
+    voter_id: String,
+}
+
+fn vote_type() -> String {
+    "Vote".to_string()
+}
+
+impl From<VoteWire> for Vote {
+    fn from(wire: VoteWire) -> Self {
+        Vote {
+            block_id: wire.block_id,
+            view_number: wire.view_number,
+            voter_id: wire.voter_id,
+            signature: wire.signature,
+        }
+    }
+}
+
+impl From<Vote> for VoteWire {
+    fn from(vote: Vote) -> Self {
+        VoteWire {
+            type_name: vote_type(),
+            block_id: vote.block_id,
+            signature: vote.signature,
+            view_number: vote.view_number,
+            voter_id: vote.voter_id,
+        }
     }
 }

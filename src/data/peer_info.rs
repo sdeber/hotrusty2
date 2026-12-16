@@ -1,16 +1,17 @@
-//! A routing-table entry.
+//! A peer info entry.
 //!
 //! Stores the `nodeId` (Base64 X.509 public key) and the peer `url`.
 
 use crate::crypto::{parse_public_key_base64, to_hex};
 use crate::error::{BlockChainError, Result};
-use crate::json::{JsonObject, JsonValue};
+use serde::{Deserialize, Serialize};
 
-/// One validator / peer in the routing table.
-#[derive(Debug, Clone)]
-pub struct RoutingTableEntry {
+/// Peer information for one validator / peer.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(try_from = "PeerInfoWire", into = "PeerInfoWire")]
+pub struct PeerInfo {
     /// Base64 X.509 public key (`nodeId` in the JSON).
-    node_id: String,
+    sz_pubkey: String,
     /// Raw 48-byte BLS12-381 G1 public key.
     public_key: [u8; 48],
     /// Peer base URL.
@@ -19,7 +20,7 @@ pub struct RoutingTableEntry {
     initialised_ok: bool,
 }
 
-impl RoutingTableEntry {
+impl PeerInfo {
     /// Build an entry from a Base64 node id and its URL.
     ///
     /// Returns an error when the node id is not a valid Base64 X.509 BLS key,
@@ -30,8 +31,8 @@ impl RoutingTableEntry {
         let public_key = parse_public_key_base64(&node_id).map_err(|e| {
             BlockChainError::io_msg(format!("invalid node id public key: {}", e))
         })?;
-        Ok(RoutingTableEntry {
-            node_id,
+        Ok(PeerInfo {
+            sz_pubkey: node_id,
             public_key,
             url,
             initialised_ok: true,
@@ -40,9 +41,9 @@ impl RoutingTableEntry {
 
     /// Build an entry directly from a raw public key and URL.
     pub fn from_public_key(public_key: [u8; 48], url: impl Into<String>) -> Self {
-        let node_id = crate::crypto::b64_mime_encode(&x509_from_raw(&public_key));
-        RoutingTableEntry {
-            node_id,
+        let sz_pubkey = crate::crypto::b64_mime_encode(&x509_from_raw(&public_key));
+        PeerInfo {
+            sz_pubkey,
             public_key,
             url: url.into(),
             initialised_ok: true,
@@ -51,22 +52,12 @@ impl RoutingTableEntry {
 
     /// Build an entry from the JSON produced by `to_json_string`.
     pub fn from_json(json: &str) -> Result<Self> {
-        let value: serde_json::Value =
-            serde_json::from_str(json).map_err(BlockChainError::json)?;
-        let node_id = value
-            .get("nodeId")
-            .and_then(|v| v.as_str())
-            .ok_or_else(|| BlockChainError::io_msg("routing entry missing nodeId"))?;
-        let url = value
-            .get("url")
-            .and_then(|v| v.as_str())
-            .ok_or_else(|| BlockChainError::io_msg("routing entry missing url"))?;
-        RoutingTableEntry::new(node_id, url)
+        serde_json::from_str(json).map_err(BlockChainError::json)
     }
 
     /// The Base64 X.509 node id.
     pub fn node_id(&self) -> &str {
-        &self.node_id
+        &self.sz_pubkey
     }
 
     /// The raw 48-byte BLS12-381 public key.
@@ -86,18 +77,38 @@ impl RoutingTableEntry {
 
     /// Render as a JSON string used for logging.
     pub fn to_json_string(&self) -> String {
-        let mut obj = JsonObject::new();
-        obj.set("nodeId", self.node_id.clone());
-        obj.set("url", self.url.clone());
-        obj.render()
+        serde_json::to_string(self).expect("peer info serializes")
     }
 
-    /// Render as a [`JsonValue`] (used when embedding the entry in a message).
-    pub fn to_json_value(&self) -> JsonValue {
-        let mut obj = JsonObject::new();
-        obj.set("nodeId", self.node_id.clone());
-        obj.set("url", self.url.clone());
-        JsonValue::Object(obj)
+    /// Render as a [`serde_json::Value`] (used when embedding the entry in a message).
+    pub fn to_json_value(&self) -> serde_json::Value {
+        serde_json::to_value(self).expect("peer info serializes")
+    }
+}
+
+/// Wire layout of the peer-info JSON: `nodeId`, `url`.
+#[derive(Serialize, Deserialize)]
+struct PeerInfoWire {
+    #[serde(rename = "nodeId")]
+    node_id: String,
+    #[serde(rename = "url")]
+    url: String,
+}
+
+impl TryFrom<PeerInfoWire> for PeerInfo {
+    type Error = BlockChainError;
+
+    fn try_from(wire: PeerInfoWire) -> Result<Self> {
+        PeerInfo::new(wire.node_id, wire.url)
+    }
+}
+
+impl From<PeerInfo> for PeerInfoWire {
+    fn from(peer: PeerInfo) -> Self {
+        PeerInfoWire {
+            node_id: peer.node_id().to_string(),
+            url: peer.url().to_string(),
+        }
     }
 }
 
@@ -125,9 +136,9 @@ mod tests {
     fn entry_round_trips_through_json() {
         let kp = BlsKeyPair::from_seed([1u8; 32]);
         let raw = kp.public_key_bytes();
-        let entry = RoutingTableEntry::from_public_key(raw, "http://node0:8080/");
+        let entry = PeerInfo::from_public_key(raw, "http://node0:8080/");
         assert_eq!(entry.public_key(), &raw);
-        let round = RoutingTableEntry::from_json(&entry.to_json_string()).unwrap();
+        let round = PeerInfo::from_json(&entry.to_json_string()).unwrap();
         assert_eq!(round.node_id(), entry.node_id());
     }
 }

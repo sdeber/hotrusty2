@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use crate::data::RoutingTableEntry;
+use crate::data::PeerInfo;
 use crate::error::{BlockChainError, Result};
 
 /// The node's own identity, keys, quorum parameters and data folders.
@@ -49,7 +49,7 @@ pub trait NodeEnvironment: Send + Sync {
     fn conf_dir(&self) -> PathBuf;
 
     /// All routing-table entries, including non-validators.
-    fn all_entries(&self) -> Vec<RoutingTableEntry>;
+    fn all_entries(&self) -> Vec<PeerInfo>;
 
     /// Whether to migrate legacy view numbers to the current epoch-millisecond
     /// scheme on startup.  Production nodes migrate; tests and offline/simulated
@@ -66,10 +66,10 @@ pub trait NodeEnvironment: Send + Sync {
 /// when instances are wrapped in `Arc`).
 pub trait ValidatorSet: Send + Sync {
     /// Look up a validator by node id.
-    fn validator(&self, node_id: &str) -> Option<RoutingTableEntry>;
+    fn validator(&self, node_id: &str) -> Option<PeerInfo>;
 
     /// All validators, keyed by node id (sorted by key).
-    fn validators(&self) -> BTreeMap<String, RoutingTableEntry>;
+    fn validators(&self) -> BTreeMap<String, PeerInfo>;
 
     /// The set of validator node ids.
     fn validator_ids(&self) -> Vec<String> {
@@ -85,17 +85,17 @@ pub trait ValidatorSet: Send + Sync {
 /// A trivial [`ValidatorSet`] backed by a fixed map.
 #[derive(Debug, Clone, Default)]
 pub struct FixedValidatorSet {
-    validators: BTreeMap<String, RoutingTableEntry>,
+    validators: BTreeMap<String, PeerInfo>,
 }
 
 impl FixedValidatorSet {
     /// Build from a map of node id to entry.
-    pub fn new(validators: BTreeMap<String, RoutingTableEntry>) -> Self {
+    pub fn new(validators: BTreeMap<String, PeerInfo>) -> Self {
         FixedValidatorSet { validators }
     }
 
     /// Build from a slice of entries, keyed by node id.
-    pub fn from_entries(entries: impl IntoIterator<Item = RoutingTableEntry>) -> Self {
+    pub fn from_entries(entries: impl IntoIterator<Item = PeerInfo>) -> Self {
         let validators = entries
             .into_iter()
             .map(|e| (e.node_id().to_string(), e))
@@ -104,18 +104,18 @@ impl FixedValidatorSet {
     }
 
     /// Insert or replace a validator.
-    pub fn insert(&mut self, entry: RoutingTableEntry) {
+    pub fn insert(&mut self, entry: PeerInfo) {
         self.validators
             .insert(entry.node_id().to_string(), entry);
     }
 }
 
 impl ValidatorSet for FixedValidatorSet {
-    fn validator(&self, node_id: &str) -> Option<RoutingTableEntry> {
+    fn validator(&self, node_id: &str) -> Option<PeerInfo> {
         self.validators.get(node_id).cloned()
     }
 
-    fn validators(&self) -> BTreeMap<String, RoutingTableEntry> {
+    fn validators(&self) -> BTreeMap<String, PeerInfo> {
         self.validators.clone()
     }
 }
@@ -137,7 +137,7 @@ pub fn not_a_validator() -> BlockChainError {
 }
 
 /// Error helper: a routing lookup failed.
-pub fn validator_not_found(node_id: &str) -> Result<RoutingTableEntry> {
+pub fn validator_not_found(node_id: &str) -> Result<PeerInfo> {
     Err(BlockChainError::io_msg(format!(
         "validator not found: {}",
         node_id

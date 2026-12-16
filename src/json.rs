@@ -1,212 +1,122 @@
-//! JSON rendering and timestamps.
+//! JSON serialization helpers and timestamps.
 //!
 //! The consensus protocol hashes JSON text, so serialization must be exact:
 //!
-//! * object members sorted **alphabetically** by name;
-//! * map members sorted by key;
-//! * `"type"` discriminator emitted **first**;
+//! * object members follow the struct field declaration order: the `"type"`
+//!   discriminator is emitted first, then the remaining members alphabetically;
+//! * map members are ordered by key (`BTreeMap`);
 //! * `null` members are written;
-//! * strings use standard JSON escaping (quotes, backslash and control
-//!   characters escaped; non-ASCII emitted as UTF-8).
+//! * view numbers are rendered as decimal strings;
+//! * `time`'s `Instant` rendering uses 0, 3, 6 or 9 fractional digits depending
+//!   on the nanosecond value.
 //!
-//! `time`'s `Instant` rendering uses 0, 3, 6 or 9 fractional digits depending on
-//! the nanosecond value.
+//! Serialization and deserialization of the data types are implemented with
+//! `serde::{Serialize, Deserialize}`; this module supplies the custom field
+//! codecs they share.
 
-use std::collections::BTreeMap;
+use std::fmt;
 
+use serde::de::{self, Deserializer, Visitor};
+use serde::ser::Serializer;
+use serde::{Deserialize, Serialize};
 use time::format_description::well_known::Rfc3339;
 use time::OffsetDateTime;
 
 use crate::crypto::format_view_number;
 
-/// A JSON value ordered for byte-compatible rendering.
-#[derive(Debug, Clone, PartialEq)]
-pub enum JsonValue {
-    Null,
-    Bool(bool),
-    /// Raw integer (rendered without quotes).
-    Integer(i64),
-    String(String),
-    Array(Vec<JsonValue>),
-    Object(JsonObject),
+// ---------------------------------------------------------------------------
+// Shared serde field codecs
+// ---------------------------------------------------------------------------
+
+/// Serialize a view number as a plain decimal JSON string.
+pub fn serialize_view_number<S>(view: &i64, serializer: S) -> Result<S::Ok, S::Error>
+where
+    S: Serializer,
+{
+    serializer.serialize_str(&format_view_number(*view))
 }
 
-impl JsonValue {
-    /// Render this value as compact JSON text.
-    pub fn render(&self) -> String {
-        let mut out = String::new();
-        self.write_to(&mut out);
-        out
-    }
-
-    fn write_to(&self, out: &mut String) {
-        match self {
-            JsonValue::Null => out.push_str("null"),
-            JsonValue::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
-            JsonValue::Integer(i) => out.push_str(&i.to_string()),
-            JsonValue::String(s) => write_json_string(s, out),
-            JsonValue::Array(items) => {
-                out.push('[');
-                for (i, item) in items.iter().enumerate() {
-                    if i > 0 {
-                        out.push(',');
-                    }
-                    item.write_to(out);
-                }
-                out.push(']');
-            }
-            JsonValue::Object(obj) => obj.write_to(out),
-        }
-    }
-}
-
-impl From<bool> for JsonValue {
-    fn from(v: bool) -> Self {
-        JsonValue::Bool(v)
-    }
-}
-
-impl From<i64> for JsonValue {
-    fn from(v: i64) -> Self {
-        JsonValue::Integer(v)
-    }
-}
-
-impl From<i32> for JsonValue {
-    fn from(v: i32) -> Self {
-        JsonValue::Integer(v as i64)
-    }
-}
-
-impl From<&str> for JsonValue {
-    fn from(v: &str) -> Self {
-        JsonValue::String(v.to_string())
-    }
-}
-
-impl From<String> for JsonValue {
-    fn from(v: String) -> Self {
-        JsonValue::String(v)
-    }
-}
-
-impl From<Option<String>> for JsonValue {
-    fn from(v: Option<String>) -> Self {
-        match v {
-            Some(s) => JsonValue::String(s),
-            None => JsonValue::Null,
-        }
-    }
-}
-
-/// An ordered JSON object with an optional leading `"type"` discriminator.
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct JsonObject {
-    /// Value of the leading `"type"` property, if any.
-    type_name: Option<String>,
-    /// The remaining properties, sorted alphabetically on render.
-    fields: Vec<(String, JsonValue)>,
-}
-
-impl JsonObject {
-    /// Create a new object with the given type discriminator.
-    pub fn typed(type_name: impl Into<String>) -> Self {
-        JsonObject {
-            type_name: Some(type_name.into()),
-            fields: Vec::new(),
-        }
-    }
-
-    /// Create a new object with no type discriminator.
-    pub fn new() -> Self {
-        JsonObject::default()
-    }
-
-    /// Insert a property (later inserts of the same key replace earlier ones).
-    pub fn set(&mut self, key: impl Into<String>, value: impl Into<JsonValue>) -> &mut Self {
-        let key = key.into();
-        let value = value.into();
-        if let Some(slot) = self.fields.iter_mut().find(|(k, _)| *k == key) {
-            slot.1 = value;
-        } else {
-            self.fields.push((key, value));
-        }
-        self
-    }
-
-    /// Insert a property only when the value is `Some`; otherwise write `null`
-    /// (nulls are preserved, so this still sets `null`).
-    pub fn set_opt(&mut self, key: impl Into<String>, value: Option<impl Into<JsonValue>>) -> &mut Self {
-        match value {
-            Some(v) => self.set(key, v),
-            None => self.set(key, JsonValue::Null),
-        }
-    }
-
-    /// Render this object to compact JSON text.
-    pub fn render(&self) -> String {
-        let mut out = String::new();
-        self.write_to(&mut out);
-        out
-    }
-
-    fn write_to(&self, out: &mut String) {
-        out.push('{');
-        let mut first = true;
-        if let Some(t) = &self.type_name {
-            out.push_str("\"type\":");
-            write_json_string(t, out);
-            first = false;
-        }
-        // Sort alphabetically by key.
-        let mut ordered: Vec<&(String, JsonValue)> = self.fields.iter().collect();
-        ordered.sort_by(|a, b| a.0.cmp(&b.0));
-        for (key, value) in ordered {
-            if !first {
-                out.push(',');
-            }
-            first = false;
-            write_json_string(key, out);
-            out.push(':');
-            value.write_to(out);
-        }
-        out.push('}');
-    }
-}
-
-/// Render a map as a JSON object with keys sorted.
+/// Deserialize a view number from a decimal string or an integer.
 ///
-/// Keys are inserted in sorted order; callers should therefore *not* rely on
-/// the `BTreeMap` ordering alone for values whose own rendering order matters
-/// (the maps here are string-keyed lookups, which is fine).
-pub fn json_map(entries: impl IntoIterator<Item = (String, JsonValue)>) -> JsonValue {
-    let map: BTreeMap<String, JsonValue> = entries.into_iter().collect();
-    let mut obj = JsonObject::new();
-    for (k, v) in map {
-        obj.set(k, v);
-    }
-    JsonValue::Object(obj)
-}
+/// A numeric value is accepted for compatibility with older producers; a
+/// malformed string or `null` maps to `0`.
+pub fn deserialize_view_number<'de, D>(deserializer: D) -> Result<i64, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    struct ViewNumberVisitor;
 
-/// Append a JSON string literal.
-fn write_json_string(s: &str, out: &mut String) {
-    out.push('"');
-    for c in s.chars() {
-        match c {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\u{08}' => out.push_str("\\b"),
-            '\u{0C}' => out.push_str("\\f"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            c if (c as u32) < 0x20 => {
-                out.push_str(&format!("\\u{:04x}", c as u32));
-            }
-            c => out.push(c),
+    impl<'de> Visitor<'de> for ViewNumberVisitor {
+        type Value = i64;
+
+        fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+            formatter.write_str("a view number as a decimal string or integer")
+        }
+
+        fn visit_i64<E>(self, value: i64) -> Result<Self::Value, E>
+        where
+            E: de::Error,
+        {
+            Ok(value)
+        }
+
+        fn visit_u64<E>(self, value: u64) -> Result<Self::Value, E>
+        where
+            E: de::Error,
+        {
+            Ok(value as i64)
+        }
+
+        fn visit_str<E>(self, value: &str) -> Result<Self::Value, E>
+        where
+            E: de::Error,
+        {
+            Ok(value.trim().parse::<i64>().unwrap_or(0))
+        }
+
+        fn visit_none<E>(self) -> Result<Self::Value, E>
+        where
+            E: de::Error,
+        {
+            Ok(0)
+        }
+
+        fn visit_unit<E>(self) -> Result<Self::Value, E>
+        where
+            E: de::Error,
+        {
+            Ok(0)
         }
     }
-    out.push('"');
+
+    deserializer.deserialize_any(ViewNumberVisitor)
+}
+
+/// Deserialize a field that may be absent or `null` by using `T::default()`.
+pub fn null_as_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Deserialize<'de> + Default,
+{
+    Ok(Option::<T>::deserialize(deserializer)?.unwrap_or_default())
+}
+
+/// Default value for timestamp fields: the Unix epoch.
+pub fn epoch_timestamp() -> Timestamp {
+    Timestamp::EPOCH
+}
+
+/// Deserialize a timestamp leniently: `null`, a missing value or an
+/// unparseable string fall back to the Unix epoch.
+pub fn deserialize_timestamp_lenient<'de, D>(deserializer: D) -> Result<Timestamp, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let raw = Option::<String>::deserialize(deserializer)?;
+    Ok(raw
+        .as_deref()
+        .and_then(|s| Timestamp::parse(s).ok())
+        .unwrap_or(Timestamp::EPOCH))
 }
 
 // ---------------------------------------------------------------------------
@@ -302,15 +212,22 @@ impl Timestamp {
     }
 }
 
-impl JsonValue {
-    /// Render a `Timestamp` as an ISO-8601 string.
-    pub fn timestamp(ts: Timestamp) -> JsonValue {
-        JsonValue::String(ts.to_iso8601())
+impl Serialize for Timestamp {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        serializer.serialize_str(&self.to_iso8601())
     }
+}
 
-    /// Render a view number as a plain decimal string.
-    pub fn view_number(view: i64) -> JsonValue {
-        JsonValue::String(format_view_number(view))
+impl<'de> Deserialize<'de> for Timestamp {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        let raw = String::deserialize(deserializer)?;
+        Timestamp::parse(&raw).map_err(serde::de::Error::custom)
     }
 }
 
@@ -318,45 +235,33 @@ impl JsonValue {
 mod tests {
     use super::*;
 
+    #[derive(Serialize)]
+    struct OrderedFields {
+        #[serde(rename = "type")]
+        type_name: &'static str,
+        alpha: i64,
+        bravo: i64,
+    }
+
     #[test]
-    fn object_sorts_fields_and_puts_type_first() {
-        let mut obj = JsonObject::typed("BlockHeader");
-        // Insert deliberately out of alphabetical order.
-        obj.set("viewNumber", JsonValue::view_number(5));
-        obj.set("chainId", "hotrusty_chain");
-        obj.set("payloadDigest", "p");
+    fn derived_serialization_keeps_declaration_order() {
+        let value = OrderedFields {
+            type_name: "Sample",
+            alpha: 1,
+            bravo: 2,
+        };
         assert_eq!(
-            obj.render(),
-            r#"{"type":"BlockHeader","chainId":"hotrusty_chain","payloadDigest":"p","viewNumber":"5"}"#
+            serde_json::to_string(&value).unwrap(),
+            r#"{"type":"Sample","alpha":1,"bravo":2}"#
         );
     }
 
     #[test]
-    fn sorting_is_independent_of_insertion_order() {
-        // Same fields inserted in different orders must render identically,
-        // proving the renderer sorts (not merely preserves insertion order).
-        let mut a = JsonObject::new();
-        a.set("delta", 4i64);
-        a.set("alpha", 1i64);
-        a.set("charlie", 3i64);
-        a.set("bravo", 2i64);
-
-        let mut b = JsonObject::new();
-        b.set("alpha", 1i64);
-        b.set("bravo", 2i64);
-        b.set("charlie", 3i64);
-        b.set("delta", 4i64);
-
-        assert_eq!(a.render(), b.render());
-        assert_eq!(a.render(), r#"{"alpha":1,"bravo":2,"charlie":3,"delta":4}"#);
-    }
-
-    #[test]
-    fn null_is_preserved() {
-        let mut obj = JsonObject::new();
-        obj.set("a", JsonValue::Null);
-        obj.set("b", 1i64);
-        assert_eq!(obj.render(), r#"{"a":null,"b":1}"#);
+    fn view_number_serializes_as_string() {
+        let mut json = Vec::new();
+        let mut serializer = serde_json::Serializer::new(&mut json);
+        serialize_view_number(&42, &mut serializer).unwrap();
+        assert_eq!(String::from_utf8(json).unwrap(), r#""42""#);
     }
 
     #[test]
@@ -402,5 +307,17 @@ mod tests {
             nanos: 123_456_789,
         };
         assert_eq!(Timestamp::parse(&t.to_iso8601()).unwrap(), t);
+    }
+
+    #[test]
+    fn timestamp_serde_uses_iso8601() {
+        let t = Timestamp {
+            seconds: 1_704_067_200,
+            nanos: 123_456_789,
+        };
+        let json = serde_json::to_string(&t).unwrap();
+        assert_eq!(json, r#""2024-01-01T00:00:00.123456789Z""#);
+        let back: Timestamp = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, t);
     }
 }

@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 
-use crate::data::{BlockProposal, BlockProposalResult, QuorumCertificate, RoutingTableEntry, ViewTimeout, Vote};
+use crate::data::{BlockProposal, BlockProposalResult, QuorumCertificate, PeerInfo, ViewTimeout, Vote};
 use crate::error::{BlockChainError, Result, RpcErrorType};
 
 /// The outcome of a single peer call.
@@ -215,7 +215,7 @@ impl BlockChainRpc {
 
     fn remote_urls(
         &self,
-        entries: impl IntoIterator<Item = RoutingTableEntry>,
+        entries: impl IntoIterator<Item = PeerInfo>,
     ) -> Vec<String> {
         entries
             .into_iter()
@@ -227,7 +227,7 @@ impl BlockChainRpc {
     /// Send a block proposal to every replica.
     pub async fn propose_block_to_replicas(
         &self,
-        validator_set: &BTreeMap<String, RoutingTableEntry>,
+        validator_set: &BTreeMap<String, PeerInfo>,
         proposal: &BlockProposal,
         _local_node_id: &str,
     ) -> Result<Vec<NodeResult>> {
@@ -249,7 +249,7 @@ impl BlockChainRpc {
     /// Broadcast a view timeout to every validator.
     pub async fn broadcast_view_timeout(
         &self,
-        validator_set: &BTreeMap<String, RoutingTableEntry>,
+        validator_set: &BTreeMap<String, PeerInfo>,
         view_timeout: &ViewTimeout,
     ) -> Result<Vec<NodeResult>> {
         let url = crate::constants::blockchain_command_path(crate::constants::REST_VIEW_TIMEOUT);
@@ -270,7 +270,7 @@ impl BlockChainRpc {
     /// Broadcast a QC to the given destinations.
     pub async fn broadcast_qc(
         &self,
-        destinations: &[RoutingTableEntry],
+        destinations: &[PeerInfo],
         qc: &QuorumCertificate,
         _local_node_id: &str,
     ) -> Result<Vec<NodeResult>> {
@@ -289,7 +289,7 @@ impl BlockChainRpc {
     /// Publish a committed block result to the given nodes.
     pub async fn publish_block_to_nodes(
         &self,
-        destinations: &[RoutingTableEntry],
+        destinations: &[PeerInfo],
         result: &BlockProposalResult,
         _local_node_id: &str,
     ) -> Result<Vec<NodeResult>> {
@@ -311,7 +311,7 @@ impl BlockChainRpc {
     /// Send a vote to the leader.
     pub async fn send_vote_to_leader(
         &self,
-        leader: &RoutingTableEntry,
+        leader: &PeerInfo,
         vote: &Vote,
         _local_node_id: &str,
     ) -> Result<Vec<NodeResult>> {
@@ -323,7 +323,7 @@ impl BlockChainRpc {
     /// Fetch the high QC from every validator.
     pub async fn fetch_high_qcs(
         &self,
-        validator_set: &BTreeMap<String, RoutingTableEntry>,
+        validator_set: &BTreeMap<String, PeerInfo>,
     ) -> Result<Vec<NodeResult>> {
         let url = crate::constants::blockchain_command_path(crate::constants::REST_FETCH_HIGH_QC);
         let targets: Vec<String> = self
@@ -338,7 +338,7 @@ impl BlockChainRpc {
     }
 
     /// Fetch the current leader from a validator node.
-    pub async fn get_leader_info(&self, validator_node: &RoutingTableEntry) -> Result<RoutingTableEntry> {
+    pub async fn get_leader_info(&self, validator_node: &PeerInfo) -> Result<PeerInfo> {
         let url = crate::constants::blockchain_command_path(crate::constants::REST_GET_CURRENT_LEADER);
         let target = format!("{}{}", validator_node.url(), url);
         let results = self.transport.get_many(vec![target]).await;
@@ -353,7 +353,7 @@ impl BlockChainRpc {
                 first.response_body().to_string(),
             ));
         }
-        RoutingTableEntry::from_json(first.response_body())
+        PeerInfo::from_json(first.response_body())
     }
 
     /// Ask a remote leader to create a block.
@@ -378,7 +378,7 @@ impl BlockChainRpc {
     /// Read the current view number from a remote validator.
     pub async fn get_remote_current_view_number(
         &self,
-        validator_set: &BTreeMap<String, RoutingTableEntry>,
+        validator_set: &BTreeMap<String, PeerInfo>,
     ) -> Option<i64> {
         let url = crate::constants::blockchain_command_path(crate::constants::REST_CURRENT_VIEW_NUMBER);
         let targets: Vec<String> = self

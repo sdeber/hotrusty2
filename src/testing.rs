@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 
 use crate::crypto::BlsKeyPair;
-use crate::data::RoutingTableEntry;
+use crate::data::PeerInfo;
 use crate::environment::{FixedValidatorSet, NodeEnvironment};
 use crate::rpc_client::{NodeResult, Transport};
 
@@ -21,7 +21,7 @@ pub struct TestEnvironment {
     redundant_nodes: i32,
     consensus_dir: PathBuf,
     conf_dir: PathBuf,
-    entries: Vec<RoutingTableEntry>,
+    entries: Vec<PeerInfo>,
     migrate_view_number: bool,
 }
 
@@ -33,7 +33,7 @@ impl TestEnvironment {
         redundant_nodes: i32,
         consensus_dir: impl Into<PathBuf>,
         conf_dir: impl Into<PathBuf>,
-        entries: Vec<RoutingTableEntry>,
+        entries: Vec<PeerInfo>,
     ) -> Self {
         let node_id = key_pair.node_id();
         TestEnvironment {
@@ -80,7 +80,7 @@ impl NodeEnvironment for TestEnvironment {
         self.conf_dir.clone()
     }
 
-    fn all_entries(&self) -> Vec<RoutingTableEntry> {
+    fn all_entries(&self) -> Vec<PeerInfo> {
         self.entries.clone()
     }
 
@@ -95,17 +95,17 @@ pub fn validator_set_from_keys(keys: &[BlsKeyPair]) -> FixedValidatorSet {
         .iter()
         .enumerate()
         .map(|(i, kp)| {
-            RoutingTableEntry::from_public_key(kp.public_key_bytes(), format!("http://node{i}:8080/"))
+            PeerInfo::from_public_key(kp.public_key_bytes(), format!("http://node{i}:8080/"))
         });
     FixedValidatorSet::from_entries(entries)
 }
 
 /// The routing entries for a slice of key pairs.
-pub fn entries_from_keys(keys: &[BlsKeyPair]) -> Vec<RoutingTableEntry> {
+pub fn entries_from_keys(keys: &[BlsKeyPair]) -> Vec<PeerInfo> {
     keys.iter()
         .enumerate()
         .map(|(i, kp)| {
-            RoutingTableEntry::from_public_key(kp.public_key_bytes(), format!("http://node{i}:8080/"))
+            PeerInfo::from_public_key(kp.public_key_bytes(), format!("http://node{i}:8080/"))
         })
         .collect()
 }

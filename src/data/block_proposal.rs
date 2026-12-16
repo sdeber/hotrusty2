@@ -11,13 +11,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::constants::PROPOSAL_DOMAIN;
 use crate::crypto::{b64_encode, bls_verify, b64_mime_decode, sha256_hex, BlsKeyPair};
 use crate::error::{BlockChainError, ProposalErrorType, Result};
-use crate::json::JsonValue;
+use serde::{Deserialize, Serialize};
 
 use super::validation::{DataType, DataValidationErrorType};
 use super::{BlockHeader, QuorumCertificate, Vote};
 
 /// A block proposal.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(try_from = "BlockProposalWire", into = "BlockProposalWire")]
 pub struct BlockProposal {
     /// The proposed block header.
     pub block_header: BlockHeader,
@@ -162,79 +163,71 @@ impl BlockProposal {
 
     /// The wire JSON of the proposal (excludes the in-memory vote maps).
     pub fn to_json_string(&self) -> String {
-        self.to_json_value().render()
+        serde_json::to_string(self).expect("block proposal serializes")
     }
 
-    /// The wire rendering as a [`JsonValue`].
-    pub fn to_json_value(&self) -> JsonValue {
-        let mut obj = crate::json::JsonObject::typed("BlockProposal");
-        obj.set("blockHeader", self.block_header.to_json_value());
-        obj.set("leaderSignature", self.leader_signature.clone());
-        obj.set(
-            "validatorIds",
-            JsonValue::Array(
-                self.validator_ids
-                    .iter()
-                    .map(|id| JsonValue::String(id.clone()))
-                    .collect(),
-            ),
-        );
-        obj.set("confirmQC", self.confirm_qc_json());
-        obj.set("commitQC", self.commit_qc_json());
-        JsonValue::Object(obj)
-    }
-
-    fn confirm_qc_json(&self) -> JsonValue {
-        match &self.confirm_qc {
-            Some(qc) => qc.to_json_value(),
-            None => JsonValue::Null,
-        }
-    }
-
-    fn commit_qc_json(&self) -> JsonValue {
-        match &self.commit_qc {
-            Some(qc) => qc.to_json_value(),
-            None => JsonValue::Null,
-        }
+    /// The wire rendering as a [`serde_json::Value`].
+    pub fn to_json_value(&self) -> serde_json::Value {
+        serde_json::to_value(self).expect("block proposal serializes")
     }
 
     /// Rebuild a proposal from its JSON representation.
     pub fn from_value(value: &serde_json::Value) -> Result<BlockProposal> {
-        let obj = value
-            .as_object()
-            .ok_or_else(|| BlockChainError::io_msg("block proposal is not a JSON object"))?;
-        let block_header = match obj.get("blockHeader") {
-            Some(v) if !v.is_null() => BlockHeader::from_value(v)?,
-            _ => return Err(BlockChainError::io_msg("block proposal has no block header")),
-        };
-        let mut validator_ids = BTreeSet::new();
-        if let Some(serde_json::Value::Array(ids)) = obj.get("validatorIds") {
-            for id in ids {
-                if let Some(s) = id.as_str() {
-                    validator_ids.insert(s.to_string());
-                }
-            }
-        }
-        let confirm_qc = match obj.get("confirmQC") {
-            Some(v) if !v.is_null() => Some(QuorumCertificate::from_value(v)?),
-            _ => None,
-        };
-        let commit_qc = match obj.get("commitQC") {
-            Some(v) if !v.is_null() => Some(QuorumCertificate::from_value(v)?),
-            _ => None,
+        serde_json::from_value(value.clone()).map_err(BlockChainError::json)
+    }
+}
+
+/// Wire layout of the proposal JSON: `"type"` first, then the remaining
+/// members alphabetically.  The in-memory vote maps are not serialized.
+#[derive(Serialize, Deserialize)]
+struct BlockProposalWire {
+    #[serde(rename = "type", default = "block_proposal_type")]
+    type_name: String,
+    #[serde(rename = "blockHeader")]
+    block_header: Option<BlockHeader>,
+    #[serde(rename = "commitQC", default)]
+    commit_qc: Option<QuorumCertificate>,
+    #[serde(rename = "confirmQC", default)]
+    confirm_qc: Option<QuorumCertificate>,
+    #[serde(rename = "leaderSignature", default)]
+    leader_signature: String,
+    #[serde(rename = "validatorIds", default)]
+    validator_ids: BTreeSet<String>,
+}
+
+fn block_proposal_type() -> String {
+    "BlockProposal".to_string()
+}
+
+impl TryFrom<BlockProposalWire> for BlockProposal {
+    type Error = BlockChainError;
+
+    fn try_from(wire: BlockProposalWire) -> Result<Self> {
+        let block_header = match wire.block_header {
+            Some(block_header) => block_header,
+            None => return Err(BlockChainError::io_msg("block proposal has no block header")),
         };
         Ok(BlockProposal {
             block_header,
-            leader_signature: obj
-                .get("leaderSignature")
-                .and_then(|v| v.as_str())
-                .unwrap_or_default()
-                .to_string(),
-            validator_ids,
+            leader_signature: wire.leader_signature,
+            validator_ids: wire.validator_ids,
             votes_collected: BTreeMap::new(),
             invalid_votes_collected: BTreeMap::new(),
-            confirm_qc,
-            commit_qc,
+            confirm_qc: wire.confirm_qc,
+            commit_qc: wire.commit_qc,
         })
+    }
+}
+
+impl From<BlockProposal> for BlockProposalWire {
+    fn from(proposal: BlockProposal) -> Self {
+        BlockProposalWire {
+            type_name: block_proposal_type(),
+            block_header: Some(proposal.block_header),
+            commit_qc: proposal.commit_qc,
+            confirm_qc: proposal.confirm_qc,
+            leader_signature: proposal.leader_signature,
+            validator_ids: proposal.validator_ids,
+        }
     }
 }

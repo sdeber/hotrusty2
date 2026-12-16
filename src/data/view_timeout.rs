@@ -7,12 +7,15 @@
 use crate::constants::VIEW_TIMEOUT_DOMAIN;
 use crate::crypto::{b64_encode, b64_mime_decode, bls_verify, sha256_hex, BlsKeyPair};
 use crate::error::{BlockChainError, Result};
-use crate::json::{JsonObject, JsonValue};
+use serde::{Deserialize, Serialize};
+
+use crate::json::{deserialize_view_number, serialize_view_number};
 
 use super::QuorumCertificate;
 
 /// A view-timeout (new-view) message.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(from = "ViewTimeoutWire", into = "ViewTimeoutWire")]
 pub struct ViewTimeout {
     /// The expired view number.
     pub expired_view_number: i64,
@@ -48,10 +51,14 @@ impl ViewTimeout {
 
     /// The view rendering of the signing inputs.
     pub fn digest_json(&self) -> String {
-        let mut obj = JsonObject::typed("ViewTimeout");
-        obj.set("expiredViewNumner", JsonValue::view_number(self.expired_view_number));
-        obj.set("highQC", self.high_qc.view_stub_json_value());
-        obj.render()
+        let view = ViewTimeoutViewWire {
+            type_name: "ViewTimeout",
+            high_qc: super::quorum_certificate::QuorumCertificateViewStub {
+                type_name: "QuorumCertificate",
+            },
+            expired_view_number: self.expired_view_number,
+        };
+        serde_json::to_string(&view).expect("view timeout view serializes")
     }
 
     /// The signing string: `sha256(domain ‖ digestJson)`.
@@ -96,49 +103,80 @@ impl ViewTimeout {
 
     /// The full JSON rendering.
     pub fn to_json_string(&self) -> String {
-        self.to_json_value().render()
+        serde_json::to_string(self).expect("view timeout serializes")
     }
 
-    /// The full rendering as a [`JsonValue`].
-    pub fn to_json_value(&self) -> JsonValue {
-        let mut obj = JsonObject::typed("ViewTimeout");
-        obj.set(
-            "expiredViewNumner",
-            JsonValue::view_number(self.expired_view_number),
-        );
-        obj.set("highQC", self.high_qc.to_json_value());
-        obj.set("senderId", self.sender_id.clone());
-        obj.set("signature", self.signature.clone());
-        JsonValue::Object(obj)
+    /// The full rendering as a [`serde_json::Value`].
+    pub fn to_json_value(&self) -> serde_json::Value {
+        serde_json::to_value(self).expect("view timeout serializes")
     }
 
     /// Rebuild a view timeout from its JSON representation.
     pub fn from_value(value: &serde_json::Value) -> Result<ViewTimeout> {
-        let obj = value
-            .as_object()
-            .ok_or_else(|| BlockChainError::io_msg("view timeout is not a JSON object"))?;
-        let expired = match obj.get("expiredViewNumner") {
-            Some(serde_json::Value::String(s)) => s.trim().parse::<i64>().unwrap_or(0),
-            Some(serde_json::Value::Number(n)) => n.as_i64().unwrap_or(0),
-            _ => 0,
-        };
-        let high_qc = match obj.get("highQC") {
-            Some(v) if !v.is_null() => QuorumCertificate::from_value(v)?,
-            _ => QuorumCertificate::default(),
-        };
-        Ok(ViewTimeout {
-            expired_view_number: expired,
-            high_qc,
-            sender_id: obj
-                .get("senderId")
-                .and_then(|v| v.as_str())
-                .unwrap_or_default()
-                .to_string(),
-            signature: obj
-                .get("signature")
-                .and_then(|v| v.as_str())
-                .unwrap_or_default()
-                .to_string(),
-        })
+        serde_json::from_value(value.clone()).map_err(BlockChainError::json)
+    }
+}
+
+/// The view rendering used for the signing digest: the `expiredViewNumner`
+/// view number and the `highQC` stub.
+#[derive(Serialize)]
+struct ViewTimeoutViewWire {
+    #[serde(rename = "type")]
+    type_name: &'static str,
+    #[serde(rename = "expiredViewNumner", serialize_with = "serialize_view_number")]
+    expired_view_number: i64,
+    #[serde(rename = "highQC")]
+    high_qc: super::quorum_certificate::QuorumCertificateViewStub,
+}
+
+/// Wire layout of the full view-timeout JSON: `"type"` first, then the
+/// remaining members alphabetically.
+#[derive(Serialize, Deserialize)]
+struct ViewTimeoutWire {
+    #[serde(rename = "type", default = "view_timeout_type")]
+    type_name: String,
+    #[serde(
+        rename = "expiredViewNumner",
+        default,
+        serialize_with = "serialize_view_number",
+        deserialize_with = "deserialize_view_number"
+    )]
+    expired_view_number: i64,
+    #[serde(
+        rename = "highQC",
+        default,
+        deserialize_with = "crate::json::null_as_default"
+    )]
+    high_qc: QuorumCertificate,
+    #[serde(rename = "senderId", default)]
+    sender_id: String,
+    #[serde(rename = "signature", default)]
+    signature: String,
+}
+
+fn view_timeout_type() -> String {
+    "ViewTimeout".to_string()
+}
+
+impl From<ViewTimeoutWire> for ViewTimeout {
+    fn from(wire: ViewTimeoutWire) -> Self {
+        ViewTimeout {
+            expired_view_number: wire.expired_view_number,
+            high_qc: wire.high_qc,
+            sender_id: wire.sender_id,
+            signature: wire.signature,
+        }
+    }
+}
+
+impl From<ViewTimeout> for ViewTimeoutWire {
+    fn from(view_timeout: ViewTimeout) -> Self {
+        ViewTimeoutWire {
+            type_name: view_timeout_type(),
+            expired_view_number: view_timeout.expired_view_number,
+            high_qc: view_timeout.high_qc,
+            sender_id: view_timeout.sender_id,
+            signature: view_timeout.signature,
+        }
     }
 }

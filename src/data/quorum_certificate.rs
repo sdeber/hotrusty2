@@ -9,13 +9,19 @@ use std::collections::BTreeMap;
 
 use crate::crypto::{b64_mime_decode, b64_mime_encode, BlsAggregator};
 use crate::error::{BlockChainError, Result};
-use crate::json::{JsonObject, JsonValue, Timestamp};
+use serde::{Deserialize, Serialize};
+
+use crate::json::{
+    deserialize_timestamp_lenient, deserialize_view_number, epoch_timestamp, serialize_view_number,
+    Timestamp,
+};
 
 use super::BlockHeader;
 use super::Vote;
 
 /// A quorum certificate for a block proposal.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(from = "QuorumCertificateWire", into = "QuorumCertificateWire")]
 pub struct QuorumCertificate {
     /// Votes collected for the block (keyed by voter node id).
     pub vote_collected: BTreeMap<String, Vote>,
@@ -86,8 +92,11 @@ impl QuorumCertificate {
     }
 
     /// The bare stub rendering used inside a block-id view: `{"type":"QuorumCertificate"}`.
-    pub fn view_stub_json_value(&self) -> JsonValue {
-        JsonValue::Object(JsonObject::typed("QuorumCertificate"))
+    pub fn view_stub_json_value(&self) -> serde_json::Value {
+        serde_json::to_value(QuorumCertificateViewStub {
+            type_name: "QuorumCertificate",
+        })
+        .expect("QC stub serializes")
     }
 
     /// Reconstruct the aggregated signature from the stored votes.
@@ -194,87 +203,97 @@ impl QuorumCertificate {
 
     /// The full JSON rendering.
     pub fn to_json_string(&self) -> String {
-        self.to_json_value().render()
+        serde_json::to_string(self).expect("quorum certificate serializes")
     }
 
-    /// The full rendering as a [`JsonValue`].
-    pub fn to_json_value(&self) -> JsonValue {
-        let mut obj = JsonObject::typed("QuorumCertificate");
-        obj.set(
-            "aggregated_signature",
-            self.aggregated_signature.clone(),
-        );
-        obj.set("blockId", self.block_id.clone());
-        obj.set(
-            "creationTime",
-            JsonValue::String(self.creation_time.to_iso8601()),
-        );
-        obj.set("leaderId", self.leader_id.clone());
-        obj.set("parentBlockId", self.parent_block_id.clone());
-        obj.set("viewNumber", JsonValue::view_number(self.view_number));
-        obj.set("votes", self.votes_json_value());
-        JsonValue::Object(obj)
+    /// The full rendering as a [`serde_json::Value`].
+    pub fn to_json_value(&self) -> serde_json::Value {
+        serde_json::to_value(self).expect("quorum certificate serializes")
     }
 
     /// The `votes` sub-object (keyed by node id, sorted).
-    pub fn votes_json_value(&self) -> JsonValue {
-        let mut obj = JsonObject::new();
-        for (voter_id, vote) in &self.vote_collected {
-            obj.set(voter_id.clone(), vote.to_json_value());
-        }
-        JsonValue::Object(obj)
+    pub fn votes_json_value(&self) -> serde_json::Value {
+        serde_json::to_value(&self.vote_collected).expect("votes serialize")
     }
 
     /// Parse a QC from JSON text.
     pub fn from_json(json: &str) -> Result<QuorumCertificate> {
-        let value: serde_json::Value = serde_json::from_str(json).map_err(BlockChainError::json)?;
-        Self::from_value(&value)
+        serde_json::from_str(json).map_err(BlockChainError::json)
     }
 
     /// Rebuild a QC from its JSON representation.
     pub fn from_value(value: &serde_json::Value) -> Result<QuorumCertificate> {
-        let obj = value
-            .as_object()
-            .ok_or_else(|| BlockChainError::io_msg("QC is not a JSON object"))?;
-        let view_number = match obj.get("viewNumber") {
-            Some(serde_json::Value::String(s)) => s.trim().parse::<i64>().unwrap_or(0),
-            Some(serde_json::Value::Number(n)) => n.as_i64().unwrap_or(0),
-            _ => 0,
-        };
-        let mut votes = BTreeMap::new();
-        if let Some(serde_json::Value::Object(map)) = obj.get("votes") {
-            for (voter_id, vote_value) in map {
-                votes.insert(voter_id.clone(), Vote::from_value(vote_value)?);
-            }
+        serde_json::from_value(value.clone()).map_err(BlockChainError::json)
+    }
+}
+
+/// The bare `{"type":"QuorumCertificate"}` view stub.
+#[derive(Serialize)]
+pub(crate) struct QuorumCertificateViewStub {
+    #[serde(rename = "type")]
+    pub(crate) type_name: &'static str,
+}
+
+/// Wire layout of the full QC JSON: `"type"` first, then the remaining
+/// members alphabetically.
+#[derive(Serialize, Deserialize)]
+struct QuorumCertificateWire {
+    #[serde(rename = "type", default = "quorum_certificate_type")]
+    type_name: String,
+    #[serde(rename = "aggregated_signature", default)]
+    aggregated_signature: Option<String>,
+    #[serde(rename = "blockId", default)]
+    block_id: Option<String>,
+    #[serde(
+        rename = "creationTime",
+        default = "epoch_timestamp",
+        deserialize_with = "deserialize_timestamp_lenient"
+    )]
+    creation_time: Timestamp,
+    #[serde(rename = "leaderId", default)]
+    leader_id: Option<String>,
+    #[serde(rename = "parentBlockId", default)]
+    parent_block_id: Option<String>,
+    #[serde(
+        rename = "viewNumber",
+        default,
+        serialize_with = "serialize_view_number",
+        deserialize_with = "deserialize_view_number"
+    )]
+    view_number: i64,
+    #[serde(rename = "votes", default)]
+    votes: std::collections::BTreeMap<String, Vote>,
+}
+
+fn quorum_certificate_type() -> String {
+    "QuorumCertificate".to_string()
+}
+
+impl From<QuorumCertificateWire> for QuorumCertificate {
+    fn from(wire: QuorumCertificateWire) -> Self {
+        QuorumCertificate {
+            vote_collected: wire.votes,
+            block_id: wire.block_id.unwrap_or_default(),
+            view_number: wire.view_number,
+            aggregated_signature: wire.aggregated_signature,
+            parent_block_id: wire.parent_block_id.unwrap_or_default(),
+            leader_id: wire.leader_id.unwrap_or_default(),
+            creation_time: wire.creation_time,
         }
-        let creation_time = obj
-            .get("creationTime")
-            .and_then(|v| v.as_str())
-            .and_then(|s| Timestamp::parse(s).ok())
-            .unwrap_or(Timestamp::EPOCH);
-        Ok(QuorumCertificate {
-            vote_collected: votes,
-            block_id: obj
-                .get("blockId")
-                .and_then(|v| v.as_str())
-                .unwrap_or_default()
-                .to_string(),
-            view_number,
-            aggregated_signature: obj
-                .get("aggregated_signature")
-                .and_then(|v| v.as_str())
-                .map(|s| s.to_string()),
-            parent_block_id: obj
-                .get("parentBlockId")
-                .and_then(|v| v.as_str())
-                .unwrap_or_default()
-                .to_string(),
-            leader_id: obj
-                .get("leaderId")
-                .and_then(|v| v.as_str())
-                .unwrap_or_default()
-                .to_string(),
-            creation_time,
-        })
+    }
+}
+
+impl From<QuorumCertificate> for QuorumCertificateWire {
+    fn from(qc: QuorumCertificate) -> Self {
+        QuorumCertificateWire {
+            type_name: quorum_certificate_type(),
+            aggregated_signature: qc.aggregated_signature,
+            block_id: Some(qc.block_id),
+            creation_time: qc.creation_time,
+            leader_id: Some(qc.leader_id),
+            parent_block_id: Some(qc.parent_block_id),
+            view_number: qc.view_number,
+            votes: qc.vote_collected,
+        }
     }
 }

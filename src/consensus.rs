@@ -16,11 +16,10 @@ use tokio::sync::Mutex;
 use crate::constants::{CONSENSUS_STATE_FILE, VIEW_NUMBER_EPOCH_MILLIS};
 use crate::data::{
     BlockHeader, BlockProposal, BlockProposalResult, NodeInitResult, NodeState, QuorumCertificate,
-    RoutingTableEntry, ViewTimeout, Vote,
+    PeerInfo, ViewTimeout, Vote,
 };
 use crate::environment::{is_enough_to_start_block_chain, NodeEnvironment, ValidatorSet};
 use crate::error::{BlockChainError, ProposalErrorType, Result};
-use crate::json::Timestamp;
 use crate::node::{LeaderNode, ReplicaNode};
 use crate::rpc_client::BlockChainRpc;
 use crate::view::{BatchRoundRobinSelector, LeaderChangeHandler, PaceMaker};
@@ -404,7 +403,7 @@ impl HotrustyConsensusLayer {
     }
 
     /// The current leader routing entry.
-    pub async fn current_leader(&self) -> Option<RoutingTableEntry> {
+    pub async fn current_leader(&self) -> Option<PeerInfo> {
         self.pace_maker.leader_selector().leader_info()
     }
 
@@ -687,52 +686,12 @@ fn migrate_view_number(view_number: i64) -> i64 {
 /// properties `node_state` / `pace_maker` are top-level in the real file; this
 /// writes the node-state subtree).
 fn serialize_node_state(state: &NodeState) -> String {
-    let mut obj = crate::json::JsonObject::new();
-    obj.set(
-        "lastUpdateTime",
-        crate::json::JsonValue::String(state.last_update_time.to_iso8601()),
-    );
-    obj.set(
-        "lockedQC",
-        match &state.locked_qc {
-            Some(qc) => qc.to_json_value(),
-            None => crate::json::JsonValue::Null,
-        },
-    );
-    obj.set(
-        "highQC",
-        match &state.high_qc {
-            Some(qc) => qc.to_json_value(),
-            None => crate::json::JsonValue::Null,
-        },
-    );
-    obj.render()
+    serde_json::to_string(state).expect("node state serializes")
 }
 
 /// Parse a [`NodeState`] from persisted JSON.
 fn deserialize_node_state(json: &str) -> Result<NodeState> {
-    let value: serde_json::Value = serde_json::from_str(json).map_err(BlockChainError::json)?;
-    let obj = value
-        .as_object()
-        .ok_or_else(|| BlockChainError::io_msg("node state is not a JSON object"))?;
-    let locked_qc = match obj.get("lockedQC") {
-        Some(v) if !v.is_null() => Some(QuorumCertificate::from_value(v)?),
-        _ => None,
-    };
-    let high_qc = match obj.get("highQC") {
-        Some(v) if !v.is_null() => Some(QuorumCertificate::from_value(v)?),
-        _ => None,
-    };
-    let last_update_time = obj
-        .get("lastUpdateTime")
-        .and_then(|v| v.as_str())
-        .and_then(|s| Timestamp::parse(s).ok())
-        .unwrap_or(Timestamp::EPOCH);
-    Ok(NodeState {
-        last_update_time,
-        locked_qc,
-        high_qc,
-    })
+    serde_json::from_str(json).map_err(BlockChainError::json)
 }
 
 /// The leader-change handler shim.
@@ -774,7 +733,7 @@ pub fn read_committed_block(consensus_dir: &PathBuf, block_id: &str) -> Result<B
 }
 
 /// A map of validator entries keyed by node id (helper for constructing sets).
-pub fn validator_map(entries: impl IntoIterator<Item = RoutingTableEntry>) -> BTreeMap<String, RoutingTableEntry> {
+pub fn validator_map(entries: impl IntoIterator<Item = PeerInfo>) -> BTreeMap<String, PeerInfo> {
     entries
         .into_iter()
         .map(|e| (e.node_id().to_string(), e))

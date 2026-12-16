@@ -9,7 +9,7 @@
 
 use std::collections::BTreeMap;
 
-use crate::data::RoutingTableEntry;
+use crate::data::PeerInfo;
 use crate::environment::ValidatorSet;
 
 /// Selects the leader for a view.
@@ -30,10 +30,10 @@ pub trait LeaderSelector: Send + Sync {
     fn current_leader_id(&self) -> Option<String>;
 
     /// The current leader's routing entry.
-    fn leader_info(&self) -> Option<RoutingTableEntry>;
+    fn leader_info(&self) -> Option<PeerInfo>;
 
     /// The routing entry of the leader for a specific view.
-    fn leader_for_view_number(&self, view_number: i64) -> Option<RoutingTableEntry>;
+    fn leader_for_view_number(&self, view_number: i64) -> Option<PeerInfo>;
 }
 
 /// A batched round-robin leader selector.
@@ -68,7 +68,7 @@ impl Default for BatchRoundRobinLeaderSelector {
 }
 
 impl BatchRoundRobinLeaderSelector {
-    fn choose_leader(validators: &BTreeMap<String, RoutingTableEntry>, view_number: i64, batch: i64) -> Option<String> {
+    fn choose_leader(validators: &BTreeMap<String, PeerInfo>, view_number: i64, batch: i64) -> Option<String> {
         if validators.is_empty() {
             return None;
         }
@@ -128,14 +128,14 @@ impl<S: ValidatorSet + 'static> LeaderSelector for ValidatorSetLeaderSelector<S>
         self.inner.current_leader_id.clone()
     }
 
-    fn leader_info(&self) -> Option<RoutingTableEntry> {
+    fn leader_info(&self) -> Option<PeerInfo> {
         self.inner
             .current_leader_id
             .as_ref()
             .and_then(|id| self.validator_set.validator(id))
     }
 
-    fn leader_for_view_number(&self, view_number: i64) -> Option<RoutingTableEntry> {
+    fn leader_for_view_number(&self, view_number: i64) -> Option<PeerInfo> {
         self.calculate_leader_with_view_number(view_number)
             .and_then(|id| self.validator_set.validator(&id))
     }
@@ -145,12 +145,12 @@ impl<S: ValidatorSet + 'static> LeaderSelector for ValidatorSetLeaderSelector<S>
 #[derive(Debug, Clone, Default)]
 pub struct MapLeaderSelector {
     inner: BatchRoundRobinLeaderSelector,
-    validators: BTreeMap<String, RoutingTableEntry>,
+    validators: BTreeMap<String, PeerInfo>,
 }
 
 impl MapLeaderSelector {
     /// Construct from a validator map and batch size.
-    pub fn new(validators: BTreeMap<String, RoutingTableEntry>, batch_number: i64) -> Self {
+    pub fn new(validators: BTreeMap<String, PeerInfo>, batch_number: i64) -> Self {
         MapLeaderSelector {
             inner: BatchRoundRobinLeaderSelector::new(batch_number),
             validators,
@@ -181,14 +181,14 @@ impl LeaderSelector for MapLeaderSelector {
         self.inner.current_leader_id.clone()
     }
 
-    fn leader_info(&self) -> Option<RoutingTableEntry> {
+    fn leader_info(&self) -> Option<PeerInfo> {
         self.inner
             .current_leader_id
             .as_ref()
             .and_then(|id| self.validators.get(id).cloned())
     }
 
-    fn leader_for_view_number(&self, view_number: i64) -> Option<RoutingTableEntry> {
+    fn leader_for_view_number(&self, view_number: i64) -> Option<PeerInfo> {
         self.calculate_leader_with_view_number(view_number)
             .and_then(|id| self.validators.get(&id).cloned())
     }
@@ -199,18 +199,18 @@ impl LeaderSelector for MapLeaderSelector {
 /// The "fixed" selector simply reads the routing table's current validator
 /// entries; in Rust this is just a function so it composes with any table.
 pub fn fixed_validators(
-    current_validator_entries: &BTreeMap<String, RoutingTableEntry>,
-) -> BTreeMap<String, RoutingTableEntry> {
+    current_validator_entries: &BTreeMap<String, PeerInfo>,
+) -> BTreeMap<String, PeerInfo> {
     current_validator_entries.clone()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::data::RoutingTableEntry;
+    use crate::data::PeerInfo;
     use crate::crypto::from_hex;
 
-    fn entry(index: u8, url: &str) -> RoutingTableEntry {
+    fn entry(index: u8, url: &str) -> PeerInfo {
         let mut raw = [0u8; 32];
         raw[0] = index;
         // Use a valid BLS key generated from the seed.
@@ -221,7 +221,7 @@ mod tests {
         });
         let _ = from_hex;
         let _ = &mut raw;
-        RoutingTableEntry::from_public_key(key.public_key_bytes(), url)
+        PeerInfo::from_public_key(key.public_key_bytes(), url)
     }
 
     #[test]
