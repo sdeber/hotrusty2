@@ -28,8 +28,8 @@ pub struct BlockHeader {
     pub block_id: String,
     /// Node id of the leader that proposed the block.
     pub leader_id: String,
-    /// Whether this is a business block (as opposed to a control block).
-    pub is_business: bool,
+    /// Whether this is a control block (as opposed to a business block).
+    pub is_control: bool,
 }
 
 impl Default for BlockHeader {
@@ -42,7 +42,7 @@ impl Default for BlockHeader {
             justify_qc: QuorumCertificate::default(),
             block_id: String::new(),
             leader_id: String::new(),
-            is_business: false,
+            is_control: true,
         }
     }
 }
@@ -112,7 +112,7 @@ impl BlockHeader {
         let mut obj = JsonObject::typed("BlockHeader");
         obj.set("blockId", self.block_id.clone());
         obj.set("chainId", self.chain_id.clone());
-        obj.set("isBussiness", self.is_business);
+        obj.set("isControl", self.is_control);
         obj.set("justifyQC", self.justify_qc.to_json_value());
         obj.set("leaderId", self.leader_id.clone());
         obj.set("parentId", self.parent_id.clone());
@@ -159,10 +159,10 @@ impl BlockHeader {
         header.view_number = get_view_number(obj, "viewNumber").unwrap_or(0);
         header.block_id = get_string(obj, "blockId").unwrap_or_default();
         header.leader_id = get_string(obj, "leaderId").unwrap_or_default();
-        header.is_business = obj
-            .get("isBussiness")
+        header.is_control = obj
+            .get("isControl")
             .and_then(|v| v.as_bool())
-            .unwrap_or(false);
+            .unwrap_or(true);
         if let Some(qc) = obj.get("justifyQC") {
             if !qc.is_null() {
                 header.justify_qc = QuorumCertificate::from_value(qc)?;

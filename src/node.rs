@@ -235,7 +235,7 @@ impl LeaderNode {
         let payload_digest = payload_digest.into();
         let mut header = BlockHeader::new();
         header.payload_digest = payload_digest.clone();
-        header.is_business = commit_immediately;
+        header.is_control = !commit_immediately;
         let (request, receiver) = Request::new(header);
         self.pending.lock().await.push_back(request);
         if commit_immediately {

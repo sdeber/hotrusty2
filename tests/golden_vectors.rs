@@ -262,7 +262,7 @@ fn build_golden_header(v: &serde_json::Value) -> BlockHeader {
     header.parent_id = "parent-beta".into();
     header.view_number = 42;
     header.justify_qc = justify_qc;
-    header.is_business = true;
+    header.is_control = false;
     header.leader_id = leader_node_id.to_string();
     header.block_id = header.compute_block_id().unwrap();
     header

@@ -144,7 +144,7 @@ impl HotrustyConsensusLayer {
             Some(h) => h,
             None => return Ok(()),
         };
-        if !header.is_business {
+        if header.is_control {
             return Ok(());
         }
         let index_path = self
